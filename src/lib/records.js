@@ -6,70 +6,43 @@ import {
   orderBy,
   query,
   runTransaction,
-  type Firestore,
 } from "firebase/firestore";
-import type {
-  NewPortfolioRecord,
-  PaymentTransaction,
-  PortfolioRecord,
-} from "./model";
 import {
   getInstallmentBalance,
   getInstallmentLateInterest,
   roundMoney,
-} from "./model";
+} from "./model.js";
 
-function recordsCollection(db: Firestore, userId: string) {
+function recordsCollection(db, userId) {
   return collection(db, "users", userId, "records");
 }
 
-export function watchRecords(
-  db: Firestore,
-  userId: string,
-  onRecords: (records: PortfolioRecord[], fromCache: boolean) => void,
-  onError: (error: Error) => void,
-): () => void {
+export function watchRecords(db, userId, onRecords, onError) {
   const recordsQuery = query(recordsCollection(db, userId), orderBy("createdAt", "desc"));
-
   return onSnapshot(
     recordsQuery,
     { includeMetadataChanges: true },
     (snapshot) => {
       onRecords(
-        snapshot.docs.map((document) => ({
-          ...document.data(),
-          id: document.id,
-        })) as PortfolioRecord[],
+        snapshot.docs.map((document) => ({ ...document.data(), id: document.id })),
         snapshot.metadata.fromCache,
       );
     },
-    (error) => onError(error),
+    onError,
   );
 }
 
-export async function createRecord(
-  db: Firestore,
-  userId: string,
-  record: NewPortfolioRecord,
-): Promise<void> {
+export async function createRecord(db, userId, record) {
   await addDoc(recordsCollection(db, userId), record);
 }
 
-export async function registerPayment(
-  db: Firestore,
-  userId: string,
-  recordId: string,
-  installmentId: string,
-  amount: number,
-  paidAt: string,
-): Promise<void> {
+export async function registerPayment(db, userId, recordId, installmentId, amount, paidAt) {
   const documentRef = doc(db, "users", userId, "records", recordId);
-
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(documentRef);
     if (!snapshot.exists()) throw new Error("No se encontró el registro seleccionado.");
 
-    const record = snapshot.data() as PortfolioRecord;
+    const record = snapshot.data();
     const installment = record.installments.find((item) => item.id === installmentId);
     if (!installment) throw new Error("No se encontró la cuota seleccionada.");
 
@@ -101,7 +74,7 @@ export async function registerPayment(
       paymentDate.getTime() > Math.max(dueAt.getTime(), previousInterestThrough.getTime())
         ? paidAt
         : installment.lateInterestThrough ?? installment.dueAt;
-    const payment: PaymentTransaction = {
+    const payment = {
       id: crypto.randomUUID(),
       installmentId,
       amount: roundMoney(amount),
@@ -119,7 +92,6 @@ export async function registerPayment(
           }
         : item,
     );
-
     transaction.update(documentRef, {
       installments,
       transactions: [...record.transactions, payment],

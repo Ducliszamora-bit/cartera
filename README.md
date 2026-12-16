@@ -42,6 +42,8 @@ La aplicación conserva una caché local de Firestore en el navegador. Después 
 
 6. Crea la cuenta desde **Crear cuenta** en la pantalla de inicio. Los datos se guardan por usuario en `users/{uid}/records`.
 
+La interfaz está implementada en HTML y JavaScript nativo, con Vite para servir y publicar el sitio. No requiere React ni compilación de TypeScript. La lógica de autenticación, cartera, cuotas, pagos y sincronización local de Firestore usa el mismo proyecto y la misma estructura de datos existentes.
+
 ## Publicar en GitHub Pages
 
 El repositorio incluye `.env.production` con la configuración web pública de Firebase. GitHub Actions usa

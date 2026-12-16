@@ -18,9 +18,7 @@ export const isFirebaseConfigured = Object.values(config).every(
 );
 
 const app = isFirebaseConfigured
-  ? getApps().length > 0
-    ? getApp()
-    : initializeApp(config)
+  ? getApps().length > 0 ? getApp() : initializeApp(config)
   : null;
 
 export const auth = app ? getAuth(app) : null;
