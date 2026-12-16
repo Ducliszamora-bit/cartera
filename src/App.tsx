@@ -774,7 +774,7 @@ function RecordForm({
           <div className="calculation-title"><Sparkles size={16} /> Resumen del acuerdo</div>
           {kind === "loan" && <div className="calculation-row"><span>{interestMethod === "flat" ? `Interés total (${rate || 0}% × ${term || 0} ${Number(term) === 1 ? "mes" : "meses"})` : "Interés total sobre saldo pendiente"}</span><strong>{money(Math.max(0, projectedProfit))}</strong></div>}
           <div className="calculation-row"><span>{kind === "perfume" ? "Ganancia estimada en la venta" : "Total acordado a pagar"}</span><strong className={projectedProfit < 0 ? "negative-amount" : ""}>{money(kind === "perfume" ? projectedProfit : totalDue)}</strong></div>
-          {kind === "loan" && <div className="calculation-row"><span>Cuotas {frequency === "monthly" ? "mensuales" : "quincenales"} ({count || 0})</span><strong>{loanSchedule ? money(loanSchedule.installments[0].amount) : money(0)} c/u</strong></div>}
+          {kind === "loan" && <div className="calculation-row"><span>Cuotas {frequency === "monthly" ? "mensuales" : "quincenales"} ({count || 0})</span><strong>{money(loanSchedule?.installments[0]?.amount ?? 0)} c/u</strong></div>}
           {kind === "perfume" && !cashSale && <div className="calculation-row"><span>Cuotas distribuidas en el plazo</span><strong>{count > 0 ? money(totalDue / count) : money(0)} c/u · {count || 0} cuotas</strong></div>}
           {cashSale && <div className="calculation-row"><span>Pago de contado</span><strong>{money(totalDue)} en la fecha de venta</strong></div>}
           {!cashSale && <p className="calculation-note">Las fechas se distribuyen uniformemente desde la fecha de inicio hasta el final del plazo. La última cuota ajusta cualquier diferencia de centavos.</p>}
