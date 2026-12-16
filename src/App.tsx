@@ -283,22 +283,39 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
   const [recordsLoading, setRecordsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [recordsAttempt, setRecordsAttempt] = useState(0);
 
   useEffect(() => {
-    return watchRecords(
+    setRecordsLoading(true);
+    setLoadError("");
+    const timeoutId = window.setTimeout(() => {
+      setRecordsLoading(false);
+      setLoadError(
+        "La conexión con Firebase está tardando más de lo esperado. Revisa tu conexión a internet e intenta de nuevo.",
+      );
+    }, 15000);
+    const unsubscribe = watchRecords(
       db,
       user.uid,
       (nextRecords, fromCache) => {
         setRecords(nextRecords);
-        if (!fromCache || nextRecords.length > 0) setRecordsLoading(false);
-        setLoadError("");
+        if (!fromCache || nextRecords.length > 0) {
+          window.clearTimeout(timeoutId);
+          setRecordsLoading(false);
+          setLoadError("");
+        }
       },
       (error) => {
+        window.clearTimeout(timeoutId);
         setLoadError(error.message);
         setRecordsLoading(false);
       },
     );
-  }, [db, user.uid]);
+    return () => {
+      window.clearTimeout(timeoutId);
+      unsubscribe();
+    };
+  }, [db, user.uid, recordsAttempt]);
 
   const filteredRecords = useMemo(() => {
     const now = new Date();
@@ -359,6 +376,7 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
     () => records.filter((record) => getRemaining(record) > 0.01),
     [records],
   );
+  const recordsUnavailable = recordsLoading || (Boolean(loadError) && records.length === 0);
   const displayName = user.displayName?.trim() || user.email?.split("@")[0] || "Mi cuenta";
 
   async function handleCreate(record: NewPortfolioRecord) {
@@ -413,7 +431,18 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
         </header>
 
         <section className="page-body">
-          {loadError && <div className="inline-message error-message page-alert"><AlertCircle size={17} />No se pudieron cargar tus registros: {loadError}</div>}
+          {loadError && (
+            <div className="inline-message error-message page-alert">
+              <AlertCircle size={17} />
+              <span>No se pudieron cargar tus registros: {loadError}</span>
+              <button
+                className="button button-light button-small"
+                onClick={() => setRecordsAttempt((attempt) => attempt + 1)}
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
           {actionError && <div className="inline-message error-message page-alert">{actionError}<button className="dismiss-alert" onClick={() => setActionError("")} aria-label="Cerrar"><X size={15} /></button></div>}
           {recordsLoading && (
             <div className="loading-banner"><LoaderCircle className="spin" size={17} /> Cargando tus datos; puedes usar el panel mientras se sincronizan.</div>
@@ -448,45 +477,47 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
                   <section className="metrics-grid" aria-label="Indicadores de cartera">
                     <article className="metric-card metric-capital">
                       <div className="metric-top"><span>Capital invertido</span><span className="metric-icon"><Wallet size={18} /></span></div>
-                      <strong>{recordsLoading ? "—" : money(totals.capital)}</strong>
+                      <strong>{recordsUnavailable ? "—" : money(totals.capital)}</strong>
                       <small>En perfumes y préstamos</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-profit">
                       <div className="metric-top"><span>Ganancia proyectada</span><span className="metric-icon"><TrendingUp size={18} /></span></div>
-                      <strong>{recordsLoading ? "—" : money(totals.profit)}</strong>
+                      <strong>{recordsUnavailable ? "—" : money(totals.profit)}</strong>
                       <small>Al completar todos los cobros</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-outstanding">
                       <div className="metric-top"><span>Por cobrar</span><span className="metric-icon"><CircleDollarSign size={18} /></span></div>
-                      <strong>{recordsLoading ? "—" : money(totals.outstanding)}</strong>
+                      <strong>{recordsUnavailable ? "—" : money(totals.outstanding)}</strong>
                       <small>Saldo pendiente de tus clientes</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-collected">
                       <div className="metric-top"><span>Total recaudado</span><span className="metric-icon"><ArrowDownLeft size={18} /></span></div>
-                      <strong>{recordsLoading ? "—" : money(totals.paid)}</strong>
+                      <strong>{recordsUnavailable ? "—" : money(totals.paid)}</strong>
                       <small>Abonos registrados</small>
                       <div className="metric-accent" />
                     </article>
                   </section>
                   <section className="breakdown-row">
                     <div className="breakdown-title"><span className="breakdown-icon"><ReceiptText size={17} /></span><div><strong>Tu capital está trabajando</strong><span>Desglose del periodo seleccionado</span></div></div>
-                    <div className="breakdown-item"><span>Perfumes</span><strong>{recordsLoading ? "—" : money(totals.perfumeCapital)}</strong><small>invertido</small></div>
-                    <div className="breakdown-item"><span>Ganancia perfumes</span><strong>{recordsLoading ? "—" : money(totals.perfumeProfit)}</strong><small>proyectada</small></div>
-                    <div className="breakdown-item"><span>Préstamos</span><strong>{recordsLoading ? "—" : money(totals.loanCapital)}</strong><small>capital prestado</small></div>
-                    <div className="breakdown-item"><span>Ganancia préstamos</span><strong>{recordsLoading ? "—" : money(totals.loanProfit)}</strong><small>proyectada</small></div>
-                    <div className="breakdown-item breakdown-profit"><span>Ganancia total</span><strong>{recordsLoading ? "—" : money(totals.profit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item"><span>Perfumes</span><strong>{recordsUnavailable ? "—" : money(totals.perfumeCapital)}</strong><small>invertido</small></div>
+                    <div className="breakdown-item"><span>Ganancia perfumes</span><strong>{recordsUnavailable ? "—" : money(totals.perfumeProfit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item"><span>Préstamos</span><strong>{recordsUnavailable ? "—" : money(totals.loanCapital)}</strong><small>capital prestado</small></div>
+                    <div className="breakdown-item"><span>Ganancia préstamos</span><strong>{recordsUnavailable ? "—" : money(totals.loanProfit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item breakdown-profit"><span>Ganancia total</span><strong>{recordsUnavailable ? "—" : money(totals.profit)}</strong><small>proyectada</small></div>
                   </section>
                   <section className="content-grid">
                     <div className="panel debtors-panel">
                       <div className="panel-heading">
                         <div><h3>Personas que te deben</h3><p>Perfumes y préstamos pendientes</p></div>
-                        <span className="count-badge">{recordsLoading ? "…" : debtors.length}</span>
+                        <span className="count-badge">{recordsUnavailable ? "…" : debtors.length}</span>
                       </div>
                       {recordsLoading ? (
                         <div className="loading-card"><LoaderCircle className="spin" size={20} /> Cargando saldos...</div>
+                      ) : loadError && records.length === 0 ? (
+                        <div className="empty-compact"><div className="empty-icon"><AlertCircle size={20} /></div><strong>Datos no disponibles</strong><span>Reintenta la conexión para consultar tus saldos.</span></div>
                       ) : debtors.length === 0 ? (
                         <div className="empty-compact"><div className="empty-icon success"><CheckCircle2 size={20} /></div><strong>Todo al día</strong><span>No hay saldos pendientes en este periodo.</span></div>
                       ) : (
@@ -514,12 +545,13 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
 
               <section className={`panel records-panel${screen === "overview" ? " overview-records" : ""}`}>
                 <div className="panel-heading records-heading">
-                  <div><h3>{screen === "overview" ? "Actividad reciente" : "Todos los registros"}</h3><p>{recordsLoading ? "Cargando cartera..." : `${visibleRecords.length} ${visibleRecords.length === 1 ? "operación" : "operaciones"} en el periodo`}</p></div>
+                  <div><h3>{screen === "overview" ? "Actividad reciente" : "Todos los registros"}</h3><p>{recordsLoading ? "Cargando cartera..." : recordsUnavailable ? "Datos no disponibles" : `${visibleRecords.length} ${visibleRecords.length === 1 ? "operación" : "operaciones"} en el periodo`}</p></div>
                   {screen !== "overview" && <button className="button button-light button-small" onClick={() => setNewRecordKind(screen === "loans" ? "loan" : "perfume")}><Plus size={16} /> Agregar</button>}
                 </div>
                 <RecordTable
                   records={screen === "overview" ? visibleRecords.slice(0, 6) : visibleRecords}
                   loading={recordsLoading}
+                  loadError={Boolean(loadError) && records.length === 0}
                   onDetails={setSelectedRecord}
                   onPayment={(record) => { setActionError(""); setPaymentRecord(record); }}
                 />
@@ -556,11 +588,13 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
 function RecordTable({
   records,
   loading,
+  loadError,
   onDetails,
   onPayment,
 }: {
   records: PortfolioRecord[];
   loading: boolean;
+  loadError: boolean;
   onDetails: (record: PortfolioRecord) => void;
   onPayment: (record: PortfolioRecord) => void;
 }) {
@@ -568,6 +602,16 @@ function RecordTable({
     if (loading) {
       return (
         <div className="loading-card"><LoaderCircle className="spin" size={22} /> Cargando registros...</div>
+      );
+    }
+
+    if (loadError) {
+      return (
+        <div className="empty-table">
+          <div className="empty-icon"><AlertCircle size={21} /></div>
+          <strong>No se pudieron consultar tus registros</strong>
+          <span>Revisa la conexión e intenta cargar los datos de nuevo.</span>
+        </div>
       );
     }
 
