@@ -1,11 +1,17 @@
 export type RecordKind = "perfume" | "loan";
 export type LoanFrequency = "monthly" | "biweekly";
+export type LoanInterestMethod = "flat" | "declining";
 
 export interface Installment {
   id: string;
   amount: number;
   dueAt: string;
   paidAmount: number;
+  principalAmount?: number;
+  interestAmount?: number;
+  lateInterestAccrued?: number;
+  lateInterestPaid?: number;
+  lateInterestThrough?: string;
 }
 
 export interface PaymentTransaction {
@@ -13,6 +19,7 @@ export interface PaymentTransaction {
   installmentId: string;
   amount: number;
   paidAt: string;
+  lateInterestPaid?: number;
 }
 
 export interface PortfolioRecord {
@@ -24,6 +31,7 @@ export interface PortfolioRecord {
   capital: number;
   totalDue: number;
   interestRate: number;
+  interestMethod?: LoanInterestMethod;
   termMonths: number;
   frequency: LoanFrequency | "custom";
   createdAt: string;
@@ -43,12 +51,69 @@ export function getPaidTotal(record: PortfolioRecord): number {
   );
 }
 
-export function getRemaining(record: PortfolioRecord): number {
-  return roundMoney(Math.max(0, record.totalDue - getPaidTotal(record)));
+export function getRemaining(record: PortfolioRecord, asOf = new Date()): number {
+  return roundMoney(
+    record.installments.reduce(
+      (total, installment) =>
+        total +
+        Math.max(0, installment.amount - installment.paidAmount) +
+        getInstallmentLateInterest(record, installment, asOf),
+      0,
+    ),
+  );
 }
 
 export function getProjectedProfit(record: PortfolioRecord): number {
   return roundMoney(record.totalDue - record.capital);
+}
+
+export function getInterestLevel(record: PortfolioRecord): "high" | "low" {
+  return record.interestMethod === "declining" ? "low" : "high";
+}
+
+export function getInstallmentLateInterest(
+  record: PortfolioRecord,
+  installment: Installment,
+  asOf = new Date(),
+): number {
+  const accrued = installment.lateInterestAccrued ?? 0;
+  const alreadyPaid = installment.lateInterestPaid ?? 0;
+  if (
+    Number.isNaN(asOf.getTime()) ||
+    record.kind !== "loan" ||
+    !record.interestMethod ||
+    record.interestRate <= 0 ||
+    isInstallmentPaid(installment)
+  ) {
+    return roundMoney(Math.max(0, accrued - alreadyPaid));
+  }
+
+  const accrualStart = new Date(installment.lateInterestThrough ?? installment.dueAt);
+  const lateDays = Math.max(
+    0,
+    Math.floor((toLocalDay(asOf).getTime() - toLocalDay(accrualStart).getTime()) / 86_400_000),
+  );
+  const unpaidPrincipal =
+    (installment.principalAmount ?? installment.amount) -
+    Math.max(0, installment.paidAmount - (installment.interestAmount ?? 0));
+  const interestBase =
+    record.interestMethod === "declining"
+      ? Math.max(0, unpaidPrincipal)
+      : record.capital;
+  const newInterest = (interestBase * record.interestRate * lateDays) / 3_000;
+
+  return roundMoney(Math.max(0, accrued + newInterest - alreadyPaid));
+}
+
+export function getInstallmentBalance(
+  record: PortfolioRecord,
+  installment: Installment,
+  asOf = new Date(),
+): number {
+  return roundMoney(
+    Math.max(0, installment.amount - installment.paidAmount) +
+      getInstallmentLateInterest(record, installment, asOf),
+  );
 }
 
 export function isInstallmentPaid(installment: Installment): boolean {
@@ -59,12 +124,12 @@ export function getRecordStatus(
   record: PortfolioRecord,
   now = new Date(),
 ): "paid" | "overdue" | "active" {
-  if (getRemaining(record) <= 0.01) return "paid";
+  if (getRemaining(record, now) <= 0.01) return "paid";
 
   const today = toLocalDay(now).getTime();
   const hasLateInstallment = record.installments.some(
     (installment) =>
-      !isInstallmentPaid(installment) &&
+      getInstallmentBalance(record, installment, now) > 0.01 &&
       toLocalDay(new Date(installment.dueAt)).getTime() < today,
   );
 
@@ -131,6 +196,89 @@ export function createInstallments(
       paidAmount: 0,
     };
   });
+}
+
+export function createLoanSchedule(
+  capital: number,
+  monthlyRate: number,
+  termMonths: number,
+  frequency: LoanFrequency,
+  interestMethod: LoanInterestMethod,
+  startAt: Date,
+): { totalDue: number; installments: Installment[] } {
+  if (
+    !Number.isFinite(capital) ||
+    capital <= 0 ||
+    !Number.isFinite(monthlyRate) ||
+    monthlyRate < 0 ||
+    !Number.isInteger(termMonths) ||
+    termMonths < 1 ||
+    Number.isNaN(startAt.getTime())
+  ) {
+    throw new Error("Ingresa un capital, tasa y plazo válidos.");
+  }
+
+  const count = termMonths * (frequency === "monthly" ? 1 : 2);
+  if (count > Math.floor(roundMoney(capital) * 100)) {
+    throw new Error("El capital no alcanza para cubrir al menos un centavo por cuota.");
+  }
+
+  const periodRate = (monthlyRate / 100) / (frequency === "monthly" ? 1 : 2);
+  if (!Number.isFinite(capital * (monthlyRate / 100) * termMonths)) {
+    throw new Error("La tasa y el plazo exceden los montos que se pueden calcular.");
+  }
+  const endAt = addCalendarMonths(startAt, termMonths);
+  const termLength = endAt.getTime() - startAt.getTime();
+  const basePayment =
+    interestMethod === "declining" && periodRate > 0
+      ? (capital * periodRate) / (1 - (1 + periodRate) ** -count)
+      : capital / count;
+  if (!Number.isFinite(basePayment)) {
+    throw new Error("La tasa y el plazo no producen una cuota válida.");
+  }
+  const totalFlatInterest =
+    interestMethod === "flat" ? roundMoney(capital * (monthlyRate / 100) * termMonths) : 0;
+  const basePrincipal = roundMoney(capital / count);
+  const baseInterest = roundMoney(totalFlatInterest / count);
+  let remainingPrincipal = roundMoney(capital);
+  let totalDue = 0;
+
+  const installments = Array.from({ length: count }, (_, index) => {
+    const principalAmount =
+      interestMethod === "flat"
+        ? index === count - 1
+          ? roundMoney(capital - basePrincipal * (count - 1))
+          : basePrincipal
+        : index === count - 1
+          ? remainingPrincipal
+          : roundMoney(basePayment - roundMoney(remainingPrincipal * periodRate));
+    const interestAmount =
+      interestMethod === "flat"
+        ? index === count - 1
+          ? roundMoney(totalFlatInterest - baseInterest * (count - 1))
+          : baseInterest
+        : roundMoney(remainingPrincipal * periodRate);
+    const amount = roundMoney(principalAmount + interestAmount);
+    const dueAt = new Date(startAt.getTime() + (termLength * (index + 1)) / count);
+
+    remainingPrincipal = roundMoney(Math.max(0, remainingPrincipal - principalAmount));
+    totalDue = roundMoney(totalDue + amount);
+
+    return {
+      id: crypto.randomUUID(),
+      amount,
+      dueAt: dueAt.toISOString(),
+      paidAmount: 0,
+      principalAmount,
+      interestAmount,
+    };
+  });
+
+  if (!Number.isFinite(totalDue) || installments.some((item) => item.amount <= 0)) {
+    throw new Error("La tasa y el plazo no producen cuotas válidas.");
+  }
+
+  return { totalDue, installments };
 }
 
 export function toLocalDay(date: Date): Date {

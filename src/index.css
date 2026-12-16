@@ -169,6 +169,7 @@ button:disabled { cursor: not-allowed; opacity: .64; }
 .empty-compact { min-height: 174px; }
 .loading-screen, .loading-card { display: flex; align-items: center; justify-content: center; gap: 10px; color: #708078; font-size: 12px; }
 .loading-screen { min-height: 100vh; }
+.loading-banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #e8e9e4; border-radius: 8px; color: #708078; background: #fff; font-size: 11px; }
 .loading-card { min-height: 180px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

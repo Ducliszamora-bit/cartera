@@ -5,10 +5,13 @@ Aplicación web en español para llevar el control de ventas de perfumes a créd
 ## Reglas de cálculo
 
 - **Perfumes:** ganancia estimada = precio de venta − costo de compra. Se registra proveedor, cliente, plazo y cualquier número de cuotas.
-- **Préstamos:** interés simple mensual calculado sobre el capital original. Por ejemplo, C$100 al 10% por un mes = C$10 de interés y C$110 por pagar. El plazo se divide en cuotas mensuales o quincenales.
+- **Préstamos:** se puede elegir interés normal (**ALTO**), calculado sobre el capital original, o saldo pendiente (**BAJO**), con cuotas fijas y una tasa quincenal equivalente a la mitad de la mensual. El interés por atraso se calcula diariamente desde el día siguiente al vencimiento: sobre el capital original para nivel alto y sobre el capital pendiente de esa cuota para nivel bajo, sin capitalizar intereses.
+- Los préstamos creados antes de esta actualización conservan sus cuotas y saldos, se muestran como **ALTO** (su cálculo anterior era fijo) y no reciben la nueva mora diaria automáticamente.
 - Las cuotas se distribuyen entre la fecha de inicio y el final del plazo; la última ajusta los centavos restantes.
 - Un abono registrado después del vencimiento de su cuota se marca **Fuera de periodo**. Los abonos anticipados y los recibidos en la fecha acordada se identifican por separado.
 - Los indicadores y registros se pueden filtrar por los últimos 7 días, 30 días, todo el tiempo o un rango personalizado de fecha y hora.
+
+La aplicación conserva una caché local de Firestore en el navegador. Después de la primera carga, los registros disponibles en caché aparecen más rápido al volver a iniciar sesión y se sincronizan con el servidor en segundo plano. La caché permanece en el perfil del navegador después de cerrar sesión; evita usar perfiles o dispositivos compartidos.
 
 ## Preparar Firebase
 

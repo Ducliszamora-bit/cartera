@@ -39,18 +39,22 @@ import {
 import { auth as configuredAuth, db as configuredDb, isFirebaseConfigured } from "./lib/firebase";
 import {
   createInstallments,
+  createLoanSchedule,
   dateOnly,
   dateTime,
   getPaidTotal,
+  getInstallmentBalance,
+  getInstallmentLateInterest,
+  getInterestLevel,
   getPaymentTiming,
   getProjectedProfit,
   getRecordStatus,
   getRemaining,
-  isInstallmentPaid,
   money,
   roundMoney,
   toDateTimeLocal,
   type LoanFrequency,
+  type LoanInterestMethod,
   type NewPortfolioRecord,
   type PortfolioRecord,
   type RecordKind,
@@ -284,9 +288,9 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
     return watchRecords(
       db,
       user.uid,
-      (nextRecords) => {
+      (nextRecords, fromCache) => {
         setRecords(nextRecords);
-        setRecordsLoading(false);
+        if (!fromCache || nextRecords.length > 0) setRecordsLoading(false);
         setLoadError("");
       },
       (error) => {
@@ -314,13 +318,31 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
   const totals = useMemo(
     () =>
       filteredRecords.reduce(
-        (summary, record) => ({
-          capital: summary.capital + record.capital,
-          profit: summary.profit + getProjectedProfit(record),
-          paid: summary.paid + getPaidTotal(record),
-          outstanding: summary.outstanding + getRemaining(record),
-        }),
-        { capital: 0, profit: 0, paid: 0, outstanding: 0 },
+        (summary, record) => {
+          const profit = getProjectedProfit(record);
+          summary.capital += record.capital;
+          summary.profit += profit;
+          summary.paid += getPaidTotal(record);
+          summary.outstanding += getRemaining(record);
+          if (record.kind === "perfume") {
+            summary.perfumeCapital += record.capital;
+            summary.perfumeProfit += profit;
+          } else {
+            summary.loanCapital += record.capital;
+            summary.loanProfit += profit;
+          }
+          return summary;
+        },
+        {
+          capital: 0,
+          profit: 0,
+          paid: 0,
+          outstanding: 0,
+          perfumeCapital: 0,
+          perfumeProfit: 0,
+          loanCapital: 0,
+          loanProfit: 0,
+        },
       ),
     [filteredRecords],
   );
@@ -333,7 +355,10 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
     [filteredRecords, screen],
   );
 
-  const debtors = records.filter((record) => getRemaining(record) > 0.01);
+  const debtors = useMemo(
+    () => records.filter((record) => getRemaining(record) > 0.01),
+    [records],
+  );
   const displayName = user.displayName?.trim() || user.email?.split("@")[0] || "Mi cuenta";
 
   async function handleCreate(record: NewPortfolioRecord) {
@@ -390,10 +415,10 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
         <section className="page-body">
           {loadError && <div className="inline-message error-message page-alert"><AlertCircle size={17} />No se pudieron cargar tus registros: {loadError}</div>}
           {actionError && <div className="inline-message error-message page-alert">{actionError}<button className="dismiss-alert" onClick={() => setActionError("")} aria-label="Cerrar"><X size={15} /></button></div>}
-          {recordsLoading ? (
-            <div className="loading-card"><LoaderCircle className="spin" size={22} /> Cargando tus registros...</div>
-          ) : (
-            <>
+          {recordsLoading && (
+            <div className="loading-banner"><LoaderCircle className="spin" size={17} /> Cargando tus datos; puedes usar el panel mientras se sincronizan.</div>
+          )}
+          <>
               <div className="greeting-row">
                 <div>
                   <p className="eyebrow">{screen === "overview" ? "VISTA GENERAL" : "REGISTROS Y SEGUIMIENTO"}</p>
@@ -423,44 +448,46 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
                   <section className="metrics-grid" aria-label="Indicadores de cartera">
                     <article className="metric-card metric-capital">
                       <div className="metric-top"><span>Capital invertido</span><span className="metric-icon"><Wallet size={18} /></span></div>
-                      <strong>{money(totals.capital)}</strong>
+                      <strong>{recordsLoading ? "—" : money(totals.capital)}</strong>
                       <small>En perfumes y préstamos</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-profit">
                       <div className="metric-top"><span>Ganancia proyectada</span><span className="metric-icon"><TrendingUp size={18} /></span></div>
-                      <strong>{money(totals.profit)}</strong>
+                      <strong>{recordsLoading ? "—" : money(totals.profit)}</strong>
                       <small>Al completar todos los cobros</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-outstanding">
                       <div className="metric-top"><span>Por cobrar</span><span className="metric-icon"><CircleDollarSign size={18} /></span></div>
-                      <strong>{money(totals.outstanding)}</strong>
+                      <strong>{recordsLoading ? "—" : money(totals.outstanding)}</strong>
                       <small>Saldo pendiente de tus clientes</small>
                       <div className="metric-accent" />
                     </article>
                     <article className="metric-card metric-collected">
                       <div className="metric-top"><span>Total recaudado</span><span className="metric-icon"><ArrowDownLeft size={18} /></span></div>
-                      <strong>{money(totals.paid)}</strong>
+                      <strong>{recordsLoading ? "—" : money(totals.paid)}</strong>
                       <small>Abonos registrados</small>
                       <div className="metric-accent" />
                     </article>
                   </section>
                   <section className="breakdown-row">
                     <div className="breakdown-title"><span className="breakdown-icon"><ReceiptText size={17} /></span><div><strong>Tu capital está trabajando</strong><span>Desglose del periodo seleccionado</span></div></div>
-                    <div className="breakdown-item"><span>Perfumes</span><strong>{money(filteredRecords.filter((item) => item.kind === "perfume").reduce((sum, item) => sum + item.capital, 0))}</strong><small>invertido</small></div>
-                    <div className="breakdown-item"><span>Ganancia perfumes</span><strong>{money(filteredRecords.filter((item) => item.kind === "perfume").reduce((sum, item) => sum + getProjectedProfit(item), 0))}</strong><small>proyectada</small></div>
-                    <div className="breakdown-item"><span>Préstamos</span><strong>{money(filteredRecords.filter((item) => item.kind === "loan").reduce((sum, item) => sum + item.capital, 0))}</strong><small>capital prestado</small></div>
-                    <div className="breakdown-item"><span>Ganancia préstamos</span><strong>{money(filteredRecords.filter((item) => item.kind === "loan").reduce((sum, item) => sum + getProjectedProfit(item), 0))}</strong><small>proyectada</small></div>
-                    <div className="breakdown-item breakdown-profit"><span>Ganancia total</span><strong>{money(totals.profit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item"><span>Perfumes</span><strong>{recordsLoading ? "—" : money(totals.perfumeCapital)}</strong><small>invertido</small></div>
+                    <div className="breakdown-item"><span>Ganancia perfumes</span><strong>{recordsLoading ? "—" : money(totals.perfumeProfit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item"><span>Préstamos</span><strong>{recordsLoading ? "—" : money(totals.loanCapital)}</strong><small>capital prestado</small></div>
+                    <div className="breakdown-item"><span>Ganancia préstamos</span><strong>{recordsLoading ? "—" : money(totals.loanProfit)}</strong><small>proyectada</small></div>
+                    <div className="breakdown-item breakdown-profit"><span>Ganancia total</span><strong>{recordsLoading ? "—" : money(totals.profit)}</strong><small>proyectada</small></div>
                   </section>
                   <section className="content-grid">
                     <div className="panel debtors-panel">
                       <div className="panel-heading">
                         <div><h3>Personas que te deben</h3><p>Perfumes y préstamos pendientes</p></div>
-                        <span className="count-badge">{debtors.length}</span>
+                        <span className="count-badge">{recordsLoading ? "…" : debtors.length}</span>
                       </div>
-                      {debtors.length === 0 ? (
+                      {recordsLoading ? (
+                        <div className="loading-card"><LoaderCircle className="spin" size={20} /> Cargando saldos...</div>
+                      ) : debtors.length === 0 ? (
                         <div className="empty-compact"><div className="empty-icon success"><CheckCircle2 size={20} /></div><strong>Todo al día</strong><span>No hay saldos pendientes en este periodo.</span></div>
                       ) : (
                         <div className="debtor-list">
@@ -487,17 +514,17 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
 
               <section className={`panel records-panel${screen === "overview" ? " overview-records" : ""}`}>
                 <div className="panel-heading records-heading">
-                  <div><h3>{screen === "overview" ? "Actividad reciente" : "Todos los registros"}</h3><p>{visibleRecords.length} {visibleRecords.length === 1 ? "operación" : "operaciones"} en el periodo</p></div>
+                  <div><h3>{screen === "overview" ? "Actividad reciente" : "Todos los registros"}</h3><p>{recordsLoading ? "Cargando cartera..." : `${visibleRecords.length} ${visibleRecords.length === 1 ? "operación" : "operaciones"} en el periodo`}</p></div>
                   {screen !== "overview" && <button className="button button-light button-small" onClick={() => setNewRecordKind(screen === "loans" ? "loan" : "perfume")}><Plus size={16} /> Agregar</button>}
                 </div>
                 <RecordTable
                   records={screen === "overview" ? visibleRecords.slice(0, 6) : visibleRecords}
+                  loading={recordsLoading}
                   onDetails={setSelectedRecord}
                   onPayment={(record) => { setActionError(""); setPaymentRecord(record); }}
                 />
               </section>
-            </>
-          )}
+          </>
         </section>
       </main>
 
@@ -528,14 +555,22 @@ function Dashboard({ auth, db, user }: { auth: Auth; db: Firestore; user: User }
 
 function RecordTable({
   records,
+  loading,
   onDetails,
   onPayment,
 }: {
   records: PortfolioRecord[];
+  loading: boolean;
   onDetails: (record: PortfolioRecord) => void;
   onPayment: (record: PortfolioRecord) => void;
 }) {
   if (records.length === 0) {
+    if (loading) {
+      return (
+        <div className="loading-card"><LoaderCircle className="spin" size={22} /> Cargando registros...</div>
+      );
+    }
+
     return (
       <div className="empty-table">
         <div className="empty-icon"><ReceiptText size={21} /></div>
@@ -556,7 +591,7 @@ function RecordTable({
             return (
               <tr key={record.id}>
                 <td><button className="table-person" onClick={() => onDetails(record)}><span className={`table-avatar ${record.kind}`}>{record.kind === "perfume" ? <Package size={15} /> : <HandCoins size={15} />}</span><span><strong>{record.customerName}</strong><small>{record.description}</small></span></button></td>
-                <td><span className={`type-chip ${record.kind}`}>{record.kind === "perfume" ? "Perfume" : "Préstamo"}</span></td>
+                <td><span className={`type-chip ${record.kind}`}>{record.kind === "perfume" ? "Perfume" : `Préstamo · ${getInterestLevel(record).toUpperCase()}`}</span></td>
                 <td>{money(record.capital)}</td>
                 <td className="strong-cell">{money(record.totalDue)}</td>
                 <td className={getProjectedProfit(record) < 0 ? "negative-amount" : "profit-cell"}>{money(getProjectedProfit(record))}</td>
@@ -597,6 +632,7 @@ function RecordForm({
   const [termMonths, setTermMonths] = useState("1");
   const [installmentCount, setInstallmentCount] = useState("2");
   const [frequency, setFrequency] = useState<LoanFrequency>("monthly");
+  const [interestMethod, setInterestMethod] = useState<LoanInterestMethod>("flat");
   const [cashSale, setCashSale] = useState(false);
   const [createdAt, setCreatedAt] = useState(() => toDateTimeLocal(new Date()));
   const [error, setError] = useState("");
@@ -613,10 +649,32 @@ function RecordForm({
       : cashSale
         ? 1
         : Number(installmentCount);
+  const loanSchedule = useMemo(() => {
+    if (
+      kind !== "loan" ||
+      !Number.isFinite(principal) ||
+      principal <= 0 ||
+      !Number.isFinite(rate) ||
+      rate < 0 ||
+      !Number.isFinite(principal * (rate / 100)) ||
+      !Number.isInteger(term) ||
+      term < 1 ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > Math.floor(roundMoney(principal) * 100)
+    ) {
+      return null;
+    }
+
+    const startDate = new Date(createdAt);
+    if (Number.isNaN(startDate.getTime())) return null;
+
+    return createLoanSchedule(principal, rate, term, frequency, interestMethod, startDate);
+  }, [createdAt, count, frequency, interestMethod, kind, principal, rate, term]);
   const totalDue =
     kind === "perfume"
       ? Number(salePrice)
-      : roundMoney(principal + principal * (rate / 100) * term);
+      : loanSchedule?.totalDue ?? 0;
   const projectedProfit = roundMoney(totalDue - principal);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -631,7 +689,7 @@ function RecordForm({
       setError("Ingresa un capital válido y un plazo entero de al menos un mes.");
       return;
     }
-    if (!Number.isFinite(totalDue) || totalDue <= 0) {
+    if (!Number.isFinite(totalDue) || totalDue <= 0 || (kind === "loan" && !loanSchedule)) {
       setError(kind === "perfume" ? "El precio de venta debe ser mayor que cero." : "Revisa la tasa de interés ingresada.");
       return;
     }
@@ -656,10 +714,14 @@ function RecordForm({
         capital: roundMoney(principal),
         totalDue: normalizedTotal,
         interestRate: kind === "loan" ? rate : 0,
+        ...(kind === "loan" ? { interestMethod } : {}),
         termMonths: term,
         frequency: kind === "loan" ? frequency : "custom",
         createdAt: startDate.toISOString(),
-        installments: createInstallments(normalizedTotal, count, startDate, term),
+        installments:
+          kind === "loan" && loanSchedule
+            ? loanSchedule.installments
+            : createInstallments(normalizedTotal, count, startDate, term),
         transactions: [],
       };
       await onSave(record);
@@ -691,7 +753,10 @@ function RecordForm({
           {kind === "perfume" ? (
             <label className="field"><span>Precio de venta acordado</span><div className="currency-input"><span>C$</span><input value={salePrice} onChange={(event) => setSalePrice(event.target.value)} type="number" min="0.01" step="0.01" required placeholder="0.00" /></div></label>
           ) : (
-            <label className="field"><span>Interés mensual simple (%)</span><div className="suffix-input"><input value={interestRate} onChange={(event) => setInterestRate(event.target.value)} type="number" min="0" step="0.01" required /><span>% / mes</span></div></label>
+            <>
+              <label className="field"><span>Nivel de interés</span><select value={interestMethod} onChange={(event) => setInterestMethod(event.target.value as LoanInterestMethod)}><option value="flat">ALTO · interés normal fijo</option><option value="declining">BAJO · saldo pendiente, cuota fija</option></select><small>El nivel identifica el método acordado para esta persona.</small></label>
+              <label className="field"><span>Tasa mensual acordada</span><div className="suffix-input"><input value={interestRate} onChange={(event) => setInterestRate(event.target.value)} type="number" min="0" step="0.01" required /><span>% / mes</span></div><small>{frequency === "biweekly" ? "Para cuotas quincenales se aplica la mitad de esta tasa en cada quincena." : "La tasa se aplica cada mes."}</small></label>
+            </>
           )}
           {kind === "perfume" && (
             <label className="field span-two"><span>Forma de pago</span><select value={cashSale ? "cash" : "installments"} onChange={(event) => setCashSale(event.target.value === "cash")}><option value="installments">A crédito, en cuotas</option><option value="cash">De contado, pago inmediato</option></select></label>
@@ -707,9 +772,9 @@ function RecordForm({
 
         <div className="calculation-box">
           <div className="calculation-title"><Sparkles size={16} /> Resumen del acuerdo</div>
-          {kind === "loan" && <div className="calculation-row"><span>Interés total del plazo ({rate || 0}% × {term || 0} {Number(term) === 1 ? "mes" : "meses"})</span><strong>{money(Math.max(0, projectedProfit))}</strong></div>}
+          {kind === "loan" && <div className="calculation-row"><span>{interestMethod === "flat" ? `Interés total (${rate || 0}% × ${term || 0} ${Number(term) === 1 ? "mes" : "meses"})` : "Interés total sobre saldo pendiente"}</span><strong>{money(Math.max(0, projectedProfit))}</strong></div>}
           <div className="calculation-row"><span>{kind === "perfume" ? "Ganancia estimada en la venta" : "Total acordado a pagar"}</span><strong className={projectedProfit < 0 ? "negative-amount" : ""}>{money(kind === "perfume" ? projectedProfit : totalDue)}</strong></div>
-          {kind === "loan" && <div className="calculation-row"><span>Cuotas {frequency === "monthly" ? "mensuales" : "quincenales"} ({count || 0})</span><strong>{count > 0 ? money(totalDue / count) : money(0)} c/u</strong></div>}
+          {kind === "loan" && <div className="calculation-row"><span>Cuotas {frequency === "monthly" ? "mensuales" : "quincenales"} ({count || 0})</span><strong>{loanSchedule ? money(loanSchedule.installments[0].amount) : money(0)} c/u</strong></div>}
           {kind === "perfume" && !cashSale && <div className="calculation-row"><span>Cuotas distribuidas en el plazo</span><strong>{count > 0 ? money(totalDue / count) : money(0)} c/u · {count || 0} cuotas</strong></div>}
           {cashSale && <div className="calculation-row"><span>Pago de contado</span><strong>{money(totalDue)} en la fecha de venta</strong></div>}
           {!cashSale && <p className="calculation-note">Las fechas se distribuyen uniformemente desde la fecha de inicio hasta el final del plazo. La última cuota ajusta cualquier diferencia de centavos.</p>}
@@ -750,20 +815,21 @@ function RecordDetails({
       <div className="detail-meta">
         <span><CalendarDays size={15} /> Inicio: {dateTime(record.createdAt)}</span>
         {record.kind === "perfume" && record.supplier && <span><Package size={15} /> Proveedor: {record.supplier}</span>}
-        {record.kind === "loan" && <span><TrendingUp size={15} /> Interés simple: {record.interestRate}% mensual · {record.termMonths} {record.termMonths === 1 ? "mes" : "meses"}</span>}
+        {record.kind === "loan" && <span><TrendingUp size={15} /> Nivel {getInterestLevel(record).toUpperCase()} · {record.interestRate}% mensual · {record.termMonths} {record.termMonths === 1 ? "mes" : "meses"}</span>}
       </div>
       <div className="detail-section">
         <div className="detail-section-head"><div><h3>Plan de cuotas</h3><p>{record.installments.length} cuotas · vencimientos acordados</p></div>{remaining > 0.01 && <button className="button button-dark button-small" onClick={onPayment}><Plus size={15} /> Registrar abono</button>}</div>
         <div className="installment-list">
           {record.installments.map((installment, index) => {
-            const isPaid = isInstallmentPaid(installment);
-            const openAmount = roundMoney(installment.amount - installment.paidAmount);
+            const lateInterest = getInstallmentLateInterest(record, installment);
+            const openAmount = getInstallmentBalance(record, installment);
+            const isPaid = openAmount <= 0.01;
             const isLate = !isPaid && new Date(installment.dueAt).getTime() < new Date().setHours(0, 0, 0, 0);
             return (
               <div className="installment-row" key={installment.id}>
                 <span className={`installment-number${isPaid ? " completed" : ""}`}>{isPaid ? <Check size={14} /> : String(index + 1).padStart(2, "0")}</span>
                 <div className="installment-info"><strong>Cuota {index + 1}</strong><span>Vence {dateTime(installment.dueAt)}</span></div>
-                <div className="installment-amount"><strong>{money(installment.amount)}</strong><span>{isPaid ? "Pagada" : `Pendiente ${money(openAmount)}`}</span></div>
+                <div className="installment-amount"><strong>{money(installment.amount)}</strong><span>{isPaid ? "Pagada" : `Pendiente ${money(openAmount)}`}</span>{lateInterest > 0.01 && <small>Mora: {money(lateInterest)}</small>}</div>
                 {isLate && <span className="status-badge overdue small-status"><AlertCircle size={12} /> Fuera de periodo</span>}
                 {isPaid && <span className="status-badge paid small-status"><CheckCircle2 size={12} /> Completa</span>}
               </div>
@@ -778,7 +844,7 @@ function RecordDetails({
             {sortedTransactions.map((transaction) => {
               const timing = getPaymentTiming(transaction, record.installments);
               const installmentNumber = record.installments.findIndex((item) => item.id === transaction.installmentId) + 1;
-              return <div className="transaction-row" key={transaction.id}><span className="transaction-icon"><ArrowDownLeft size={16} /></span><div><strong>Abono a cuota {installmentNumber}</strong><span>{dateTime(transaction.paidAt)}</span></div><strong className="transaction-amount">{money(transaction.amount)}</strong><span className={`timing-label ${timing}`}>{timing === "late" ? "Fuera de periodo" : timing === "early" ? "Anticipado" : "En fecha"}</span></div>;
+              return <div className="transaction-row" key={transaction.id}><span className="transaction-icon"><ArrowDownLeft size={16} /></span><div><strong>Abono a cuota {installmentNumber}</strong><span>{dateTime(transaction.paidAt)}{transaction.lateInterestPaid ? ` · Mora ${money(transaction.lateInterestPaid)}` : ""}</span></div><strong className="transaction-amount">{money(transaction.amount)}</strong><span className={`timing-label ${timing}`}>{timing === "late" ? "Fuera de periodo" : timing === "early" ? "Anticipado" : "En fecha"}</span></div>;
             })}
           </div>
         )}
@@ -797,15 +863,24 @@ function PaymentForm({
   onClose: () => void;
   onSave: (record: PortfolioRecord, installmentId: string, amount: number, paidAt: string) => Promise<void>;
 }) {
-  const availableInstallments = record.installments.filter((item) => !isInstallmentPaid(item));
+  const [paidAt, setPaidAt] = useState(() => toDateTimeLocal(new Date()));
+  const paymentDate = new Date(paidAt);
+  const effectivePaymentDate = Number.isNaN(paymentDate.getTime()) ? new Date() : paymentDate;
+  const availableInstallments = record.installments.filter(
+    (item) => getInstallmentBalance(record, item, effectivePaymentDate) > 0.01,
+  );
   const firstInstallment = availableInstallments[0];
   const [installmentId, setInstallmentId] = useState(firstInstallment?.id ?? "");
-  const [amount, setAmount] = useState(firstInstallment ? String(roundMoney(firstInstallment.amount - firstInstallment.paidAmount)) : "");
-  const [paidAt, setPaidAt] = useState(() => toDateTimeLocal(new Date()));
+  const [amount, setAmount] = useState(firstInstallment ? String(getInstallmentBalance(record, firstInstallment, effectivePaymentDate)) : "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const selectedInstallment = availableInstallments.find((item) => item.id === installmentId);
-  const outstanding = selectedInstallment ? roundMoney(selectedInstallment.amount - selectedInstallment.paidAmount) : 0;
+  const outstanding = selectedInstallment
+    ? getInstallmentBalance(record, selectedInstallment, effectivePaymentDate)
+    : 0;
+  const lateInterest = selectedInstallment
+    ? getInstallmentLateInterest(record, selectedInstallment, effectivePaymentDate)
+    : 0;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -842,14 +917,14 @@ function PaymentForm({
         <button className="icon-button modal-close" onClick={onClose} aria-label="Cerrar"><X size={19} /></button>
       </div>
       <form className="modal-form payment-form" onSubmit={submit}>
-        <label className="field"><span>Aplicar a la cuota</span><select value={installmentId} onChange={(event) => { const nextId = event.target.value; setInstallmentId(nextId); const next = availableInstallments.find((item) => item.id === nextId); setAmount(next ? String(roundMoney(next.amount - next.paidAmount)) : ""); }} required>
-          {availableInstallments.map((installment) => <option value={installment.id} key={installment.id}>Cuota {record.installments.findIndex((item) => item.id === installment.id) + 1} · pendiente {money(installment.amount - installment.paidAmount)} · vence {dateOnly(installment.dueAt)}</option>)}
+        <label className="field"><span>Aplicar a la cuota</span><select value={installmentId} onChange={(event) => { const nextId = event.target.value; setInstallmentId(nextId); const next = availableInstallments.find((item) => item.id === nextId); setAmount(next ? String(getInstallmentBalance(record, next, effectivePaymentDate)) : ""); }} required>
+          {availableInstallments.map((installment) => <option value={installment.id} key={installment.id}>Cuota {record.installments.findIndex((item) => item.id === installment.id) + 1} · pendiente {money(getInstallmentBalance(record, installment, effectivePaymentDate))} · vence {dateOnly(installment.dueAt)}</option>)}
         </select></label>
         <div className="form-grid">
-          <label className="field"><span>Monto recibido</span><div className="currency-input"><span>C$</span><input value={amount} onChange={(event) => setAmount(event.target.value)} type="number" min="0.01" max={outstanding} step="0.01" required /></div><small>Saldo de esta cuota: {money(outstanding)}</small></label>
+          <label className="field"><span>Monto recibido</span><div className="currency-input"><span>C$</span><input value={amount} onChange={(event) => setAmount(event.target.value)} type="number" min="0.01" max={outstanding} step="0.01" required /></div><small>Saldo de esta cuota: {money(outstanding)}{lateInterest > 0.01 ? ` (incluye mora ${money(lateInterest)})` : ""}</small></label>
           <label className="field"><span>Fecha y hora del pago</span><input value={paidAt} onChange={(event) => setPaidAt(event.target.value)} type="datetime-local" required /></label>
         </div>
-        <div className="payment-reminder"><Clock3 size={17} /><span>Si el abono se registra después del vencimiento, quedará marcado como <strong>Fuera de periodo</strong>.</span></div>
+        <div className="payment-reminder"><Clock3 size={17} /><span>{record.kind === "loan" ? "La mora se calcula proporcionalmente por día desde el día siguiente al vencimiento, según el nivel acordado." : <>Si el abono se registra después del vencimiento, quedará marcado como <strong>Fuera de periodo</strong>.</>}</span></div>
         {error && <div className="inline-message error-message"><AlertCircle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="button button-light" onClick={onClose}>Cancelar</button><button type="submit" className="button button-dark" disabled={saving || availableInstallments.length === 0}>{saving ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}{saving ? "Guardando..." : "Confirmar abono"}</button></div>
       </form>
