@@ -32,11 +32,18 @@ jobs:
 
       - name: Build
         env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-        run: npm run build
+          GH_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY }}
+          GH_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          GH_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID }}
+          GH_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID }}
+        run: |
+          if [ -n "$GH_FIREBASE_API_KEY" ]; then
+            printf 'VITE_FIREBASE_API_KEY=%s\n' "$GH_FIREBASE_API_KEY" > .env.production.local
+            printf 'VITE_FIREBASE_AUTH_DOMAIN=%s\n' "$GH_FIREBASE_AUTH_DOMAIN" >> .env.production.local
+            printf 'VITE_FIREBASE_PROJECT_ID=%s\n' "$GH_FIREBASE_PROJECT_ID" >> .env.production.local
+            printf 'VITE_FIREBASE_APP_ID=%s\n' "$GH_FIREBASE_APP_ID" >> .env.production.local
+          fi
+          npm run build
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

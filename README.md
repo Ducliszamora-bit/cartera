@@ -39,6 +39,16 @@ Aplicación web en español para llevar el control de ventas de perfumes a créd
 
 6. Crea la cuenta desde **Crear cuenta** en la pantalla de inicio. Los datos se guardan por usuario en `users/{uid}/records`.
 
+## Publicar en GitHub Pages
+
+El repositorio incluye `.env.production` con la configuración web pública de Firebase. GitHub Actions usa
+estos valores al compilar y despliega automáticamente `dist` en `main`.
+
+También puedes configurar en **Settings → Secrets and variables → Actions** las variables
+`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` y
+`VITE_FIREBASE_APP_ID`. Los secretos tienen prioridad sobre las variables y ambos tienen prioridad
+sobre `.env.production`.
+
 ## Publicar en Firebase Hosting
 
 Instala Firebase CLI si no la tienes, inicia sesión y selecciona el proyecto:
