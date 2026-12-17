@@ -3,8 +3,13 @@
     "rules": "firestore.rules"
   },
   "hosting": {
-    "public": "dist",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    "public": ".",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**", ".git/**"],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
   }
 }
