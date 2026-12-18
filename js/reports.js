@@ -11,9 +11,10 @@ export function renderReports(container, userId) {
   container.innerHTML = `
     <div class="module-toolbar">
       <select id="report-type" class="search-input" style="max-width:260px">
-        <option value="sale">Ventas</option><option value="perfume">Inventario</option>
+        <option value="sale">Ventas</option>
         <option value="loan">Préstamos</option><option value="payment">Pagos recibidos</option>
-        <option value="expense">Gastos</option>
+        <option value="salePayment">Abonos de ventas</option><option value="debt">Deudas</option>
+        <option value="debtPayment">Pagos de deudas</option><option value="expense">Gastos</option>
       </select>
       <div class="table-actions"><button id="report-export" class="button button-primary" type="button">Exportar Excel CSV</button><button id="report-print" class="button button-secondary" type="button">Imprimir</button></div>
     </div>
@@ -23,7 +24,8 @@ export function renderReports(container, userId) {
   const typeSelect = container.querySelector("#report-type");
 
   function currentRows() {
-    return records.filter((r) => r.type === typeSelect.value);
+    return records.filter((r) => r.type === typeSelect.value)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
   }
 
   function render() {
@@ -33,19 +35,25 @@ export function renderReports(container, userId) {
       return;
     }
     const columns = typeSelect.value === "sale"
-      ? ["Fecha", "Cliente", "Perfume", "Cantidad", "Total", "Ganancia"]
-      : typeSelect.value === "perfume"
-        ? ["Nombre", "Marca", "Presentación", "Disponible", "Compra", "Venta"]
-        : typeSelect.value === "loan"
+      ? ["Fecha", "Cliente", "Perfume", "Cantidad", "Total", "Ganancia neta"]
+      : typeSelect.value === "loan"
           ? ["Persona", "Capital", "Saldo", "Inicio", "Vencimiento", "Tipo"]
           : typeSelect.value === "payment"
             ? ["Fecha", "Persona", "Cantidad", "Mora", "Interés", "Capital", "Método"]
+            : typeSelect.value === "salePayment"
+              ? ["Fecha", "Cliente", "Perfume", "Cantidad", "Método"]
+              : typeSelect.value === "debt"
+                ? ["Acreedor", "Tipo", "Saldo", "Vencimiento"]
+                : typeSelect.value === "debtPayment"
+                  ? ["Fecha", "Acreedor", "Cantidad", "Método"]
             : ["Fecha", "Concepto", "Categoría", "Cantidad", "Método"];
     const body = rows.map((r) => {
-      const values = typeSelect.value === "sale" ? [r.date, r.customerName, r.perfumeName, r.quantity, currency.format(r.total), currency.format(r.profit)]
-        : typeSelect.value === "perfume" ? [r.name, r.brand, r.presentation, r.quantityAvailable, currency.format(r.purchasePrice), currency.format(r.salePrice)]
+      const values = typeSelect.value === "sale" ? [r.date, r.customerName, r.perfumeName, r.quantity, currency.format(r.total), currency.format(r.netProfit ?? r.profit)]
         : typeSelect.value === "loan" ? [r.personName, currency.format(r.principal), currency.format(r.balance), r.startDate, r.endDate, r.interestType]
         : typeSelect.value === "payment" ? [r.date, r.personName, currency.format(r.amount), currency.format(r.lateApplied), currency.format(r.interestApplied), currency.format(r.capitalApplied), r.method]
+        : typeSelect.value === "salePayment" ? [r.date, r.customerName, r.perfumeName, currency.format(r.amount), r.method]
+        : typeSelect.value === "debt" ? [r.creditor, r.debtType, currency.format(r.balance), r.dueDate]
+        : typeSelect.value === "debtPayment" ? [r.date, r.creditor, currency.format(r.amount), r.method]
         : [r.date, r.concept, r.category, currency.format(r.amount), r.method];
       return `<tr>${values.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`;
     }).join("");

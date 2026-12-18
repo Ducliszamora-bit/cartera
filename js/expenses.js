@@ -1,4 +1,5 @@
 import { createRecord, subscribeRecords, updateRecord, removeRecord } from "./records.js";
+import { allocationFieldsHtml, bindAllocationFields, readAllocations } from "./financials.js";
 
 const currency = new Intl.NumberFormat("es-NI", { style: "currency", currency: "NIO", maximumFractionDigits: 2 });
 
@@ -38,17 +39,29 @@ export function renderExpenses(container, userId) {
         <div class="field"><label>Categoría</label><select name="category"><option${expense?.category === "Compra de perfumes" ? " selected" : ""}>Compra de perfumes</option><option${expense?.category === "Transporte" ? " selected" : ""}>Transporte</option><option${expense?.category === "Alimentación" ? " selected" : ""}>Alimentación</option><option${expense?.category === "Publicidad" ? " selected" : ""}>Publicidad</option><option${expense?.category === "Otros gastos" || !expense ? " selected" : ""}>Otros gastos</option></select></div>
         <div class="field"><label>Cantidad</label><input name="amount" type="number" min="0.01" step="0.01" required value="${expense?.amount || ""}" /></div>
         <div class="field"><label>Fecha</label><input name="date" type="date" required value="${expense?.date || new Date().toISOString().slice(0, 10)}" /></div>
-        <div class="field"><label>Método de pago</label><select name="method"><option>Efectivo</option><option>Transferencia</option><option>Otro</option></select></div>
+        ${allocationFieldsHtml(expense?.method, expense?.cashAmount, expense?.transferAmount)}
         <div class="field wide"><label>Descripción</label><textarea name="notes">${escapeHtml(expense?.notes || "")}</textarea></div>
         <div class="modal-actions wide"><button id="expense-cancel" class="button button-secondary" type="button">Cancelar</button><button class="button button-primary" type="submit">Guardar</button></div>
       </form></section></div>
     `);
     const backdrop = document.querySelector(".modal-backdrop");
     const form = document.querySelector("#expense-form");
+    bindAllocationFields(form);
     form.querySelector("#expense-cancel").addEventListener("click", () => backdrop.remove());
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const data = { concept: form.concept.value.trim(), category: form.category.value, amount: Number(form.amount.value), date: form.date.value, method: form.method.value, notes: form.notes.value.trim() };
+      const amount = Number(form.amount.value);
+      let allocation;
+      try {
+        allocation = readAllocations(form, amount);
+      } catch (error) {
+        return alert(error.message);
+      }
+      const data = {
+        concept: form.concept.value.trim(), category: form.category.value, amount, date: form.date.value,
+        method: allocation.method, cashAmount: allocation.cashAmount, transferAmount: allocation.transferAmount,
+        notes: form.notes.value.trim(),
+      };
       try {
         if (expense) await updateRecord(userId, expense.id, data);
         else await createRecord(userId, { type: "expense", ...data });

@@ -1,6 +1,14 @@
 # AROMA Y CARTERA
 
-Sistema web administrativo estático para perfumes, ventas, clientes, préstamos, pagos, mora, gastos y reportes.
+Sistema web administrativo estático para ventas de perfumes por encargo, préstamos, pagos, mora, gastos, dinero usable, deudas y reportes.
+
+## Finanzas y cobros
+
+- Las ventas se registran por encargo, sin controlar existencias; pueden cobrarse al contado o en 2/3 cuotas iguales cada 15 días, sin intereses.
+- Los préstamos muestran su calendario de abonos. La mora se calcula al cobrar: 10% por quincena completa de atraso, solo para préstamos con intereses.
+- En **Dinero usable** se configuran los saldos base de efectivo y tarjeta de débito/transferencia. Los movimientos posteriores de ventas, abonos, préstamos entregados, gastos y pagos de deudas ajustan esos saldos.
+- **Deudas** permite registrar obligaciones y pagos desde efectivo, transferencia o ambos, y muestra el patrimonio y una proyección por fecha.
+- Configura primero los saldos base actuales en **Dinero usable**. El sistema usa ese momento como inicio del seguimiento para no volver a sumar movimientos anteriores.
 
 ## Tecnología
 
@@ -29,7 +37,7 @@ El proyecto usa la colección automática:
 users/{uid}/records/{recordId}
 ```
 
-Cada registro incluye un campo `type` para identificar perfumes, ventas, clientes, préstamos, pagos y gastos.
+Cada registro incluye un campo `type` para identificar ventas, préstamos, pagos, gastos y deudas.
 
 ## Publicación en Firebase Hosting
 

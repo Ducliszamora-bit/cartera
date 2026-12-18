@@ -7,6 +7,7 @@ import {
   runTransaction,
 } from "./records.js";
 import { db } from "./firebase.js";
+import { allocationFieldsHtml, bindAllocationFields, readAllocations } from "./financials.js";
 
 const currency = new Intl.NumberFormat("es-NI", {
   style: "currency",
@@ -26,6 +27,7 @@ export function renderInventory(container, userId) {
   let perfumes = [];
 
   container.innerHTML = `
+    <div id="inventory-summary" class="metric-grid"></div>
     <div class="module-toolbar">
       <input id="inventory-search" class="search-input" type="search" placeholder="Buscar por nombre, marca o proveedor" />
       <button id="add-perfume" class="button button-primary" type="button">Registrar perfume</button>
@@ -36,6 +38,23 @@ export function renderInventory(container, userId) {
   const search = document.querySelector("#inventory-search");
   const table = document.querySelector("#inventory-table");
   const addButton = document.querySelector("#add-perfume");
+
+  function renderSummary() {
+    const investment = perfumes.reduce(
+      (sum, perfume) => sum + Number(perfume.quantityAvailable || 0) * Number(perfume.purchasePrice || 0),
+      0,
+    );
+    const expected = perfumes.reduce(
+      (sum, perfume) => sum + Number(perfume.quantityAvailable || 0) * Number(perfume.salePrice || 0),
+      0,
+    );
+    const summary = container.querySelector("#inventory-summary");
+    summary.innerHTML = `
+      <article class="metric-card"><div class="metric-card__label">Capital invertido disponible</div><div class="metric-card__value">${currency.format(investment)}</div></article>
+      <article class="metric-card"><div class="metric-card__label">Total esperado al vender</div><div class="metric-card__value">${currency.format(expected)}</div></article>
+      <article class="metric-card"><div class="metric-card__label">Ganancia esperada</div><div class="metric-card__value">${currency.format(expected - investment)}</div></article>
+    `;
+  }
 
   function currentFiltered() {
     const term = search.value.trim().toLowerCase();
@@ -111,6 +130,7 @@ export function renderInventory(container, userId) {
     userId,
     (records) => {
       perfumes = records.filter((record) => record.type === "perfume");
+      renderSummary();
       renderTable();
     },
     (error) => {
@@ -194,6 +214,8 @@ export function renderInventory(container, userId) {
                 <textarea id="purchaseDescription" name="purchaseDescription"></textarea>
               </div>
             ` : ""}
+            ${isPurchase || !perfume ? allocationFieldsHtml() : ""}
+            ${isPurchase || !perfume ? `<div class="finance-help wide">La compra reducirá el dinero usable. No registres el mismo pago otra vez como gasto.</div>` : ""}
             <div class="modal-actions wide">
               <button id="cancel-modal" class="button button-secondary" type="button">Cancelar</button>
               <button class="button button-primary" type="submit">${isPurchase ? "Registrar compra" : perfume ? "Guardar cambios" : "Guardar perfume"}</button>
@@ -205,6 +227,7 @@ export function renderInventory(container, userId) {
 
     const backdrop = document.querySelector(".modal-backdrop");
     const form = document.querySelector("#inventory-form");
+    if (isPurchase || !perfume) bindAllocationFields(form);
     const cancel = document.querySelector("#cancel-modal");
     cancel.addEventListener("click", () => backdrop.remove());
     backdrop.addEventListener("click", (event) => {
@@ -222,6 +245,7 @@ export function renderInventory(container, userId) {
           const purchasePrice = Number(form.lotPurchasePrice.value);
           const purchaseDate = form.purchaseDate.value;
           const description = form.purchaseDescription.value.trim();
+          const allocation = readAllocations(form, quantity * purchasePrice);
           await runTransaction(db, async (transaction) => {
             const reference = recordDocument(userId, perfume.id);
             const snapshot = await transaction.get(reference);
@@ -234,6 +258,9 @@ export function renderInventory(container, userId) {
               purchasePrice,
               purchaseDate,
               description,
+              moneyMovement: true,
+              cashAmount: allocation.cashAmount,
+              transferAmount: allocation.transferAmount,
               createdAt: new Date().toISOString(),
             };
             transaction.update(reference, {
@@ -268,13 +295,15 @@ export function renderInventory(container, userId) {
           });
         } else {
           const quantity = Number(form.quantityPurchased.value);
+          const purchasePrice = Number(form.purchasePrice.value);
+          const allocation = readAllocations(form, quantity * purchasePrice);
           await createRecord(userId, {
             type: "perfume",
             name: form.name.value.trim(),
             brand: form.brand.value.trim(),
             presentation: form.presentation.value.trim(),
             supplier: form.supplier.value.trim(),
-            purchasePrice: Number(form.purchasePrice.value),
+            purchasePrice,
             salePrice: Number(form.salePrice.value),
             purchaseDate: form.purchaseDate.value,
             lowStockAlert: Number(form.lowStockAlert.value),
@@ -288,6 +317,9 @@ export function renderInventory(container, userId) {
               purchasePrice: Number(form.purchasePrice.value),
               purchaseDate: form.purchaseDate.value,
               description: form.description.value.trim(),
+              moneyMovement: true,
+              cashAmount: allocation.cashAmount,
+              transferAmount: allocation.transferAmount,
               createdAt: new Date().toISOString(),
             }],
           });

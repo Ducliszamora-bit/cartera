@@ -1,4 +1,6 @@
 import { createRecord, subscribeRecords, updateRecord } from "./records.js";
+import { allocationFieldsHtml, bindAllocationFields, readAllocations } from "./financials.js";
+import { calculateLate } from "./payments.js";
 
 const currency = new Intl.NumberFormat("es-NI", { style: "currency", currency: "NIO", maximumFractionDigits: 2 });
 
@@ -85,11 +87,29 @@ export function renderLoans(container, userId) {
       table.innerHTML = `<div class="inventory-empty">${loans.length ? "No hay coincidencias." : "Todavía no hay préstamos registrados."}</div>`;
       return;
     }
-    table.innerHTML = `<table class="data-table"><thead><tr><th>Persona</th><th>Teléfono</th><th>Entrega</th><th>Capital</th><th>Saldo</th><th>Vencimiento</th><th>Tipo</th><th>Estado</th></tr></thead><tbody>${filtered.map((loan) => `<tr><td><strong>${escapeHtml(loan.personName)}</strong></td><td>${escapeHtml(loan.phone)}</td><td>${escapeHtml(loan.deliveryDate)}</td><td>${currency.format(Number(loan.principal))}</td><td>${currency.format(Number(loan.balance))}</td><td>${escapeHtml(loan.endDate)}</td><td>${loan.interestType === "insoluto" ? "Insoluto" : "Normal"}</td><td>${Number(loan.balance) <= 0 ? "Pagado" : new Date(`${loan.endDate}T23:59:59`) < new Date() ? "Vencido" : "Activo"}</td></tr>`).join("")}</tbody></table>`;
+    const today = new Date().toISOString().slice(0, 10);
+    table.innerHTML = `<table class="data-table"><thead><tr><th>Persona</th><th>Teléfono</th><th>Entrega</th><th>Capital</th><th>Saldo total</th><th>Vencimiento</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>${filtered.map((loan) => `<tr><td><strong>${escapeHtml(loan.personName)}</strong></td><td>${escapeHtml(loan.phone)}</td><td>${escapeHtml(loan.deliveryDate)}</td><td>${currency.format(Number(loan.principal))}</td><td>${currency.format(Number(loan.balance) + Number(loan.interestBalance || 0) + calculateLate(loan, today))}</td><td>${escapeHtml(loan.endDate)}</td><td>${Number(loan.balance) <= 0 ? "Pagado" : new Date(`${loan.endDate}T23:59:59`) < new Date() ? "Vencido" : "Activo"}</td><td><button class="table-button" type="button" data-detail="${loan.id}">Ver abonos</button></td></tr>`).join("")}</tbody></table>`;
   }
 
   search.addEventListener("input", render);
   subscribeRecords(userId, (items) => { records = items; render(); });
+  table.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-detail]");
+    if (!button) return;
+    const loan = records.find((item) => item.id === button.dataset.detail);
+    if (!loan) return;
+    const schedule = loan.schedule || [];
+    const next = schedule.find((row) => Number(row.amountPaid || 0) < Number(row.payment || 0));
+    document.body.insertAdjacentHTML("beforeend", `
+      <div class="modal-backdrop"><section class="modal"><h2>Detalle del préstamo: ${escapeHtml(loan.personName)}</h2>
+        <p>Próximo abono: ${next ? `cuota ${next.number} · ${escapeHtml(next.dueDate)} · ${currency.format(Number(next.payment) - Number(next.amountPaid || 0))}` : "Préstamo pagado"}.</p>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Abono</th><th>Fecha</th><th>Cuota</th><th>Pagado</th><th>Pendiente</th><th>Estado</th></tr></thead><tbody>${schedule.map((row) => `<tr><td>${row.number}</td><td>${escapeHtml(row.dueDate)}</td><td>${currency.format(Number(row.payment))}</td><td>${currency.format(Number(row.amountPaid || 0))}</td><td>${currency.format(Math.max(0, Number(row.payment) - Number(row.amountPaid || 0)))}</td><td>${escapeHtml(row.status || "pendiente")}</td></tr>`).join("")}</tbody></table></div>
+        <div class="modal-actions"><button class="button button-secondary" type="button" data-close>Listo</button></div>
+      </section></div>
+    `);
+    const backdrop = document.querySelector(".modal-backdrop");
+    backdrop.querySelector("[data-close]").addEventListener("click", () => backdrop.remove());
+  });
 
   container.querySelector("#add-loan").addEventListener("click", () => {
     document.body.insertAdjacentHTML("beforeend", `
@@ -98,6 +118,7 @@ export function renderLoans(container, userId) {
         <div class="field"><label>Teléfono</label><input name="phone" /></div>
         <div class="field"><label>Fecha de entrega</label><input name="deliveryDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" /></div>
         <div class="field"><label>Capital prestado</label><input name="principal" type="number" min="0.01" step="0.01" required /></div>
+        ${allocationFieldsHtml()}
         <div class="field"><label>Porcentaje de interés</label><input name="rate" type="number" min="0" step="0.01" value="0" /></div>
         <div class="field"><label>Tipo de interés</label><select name="interestType"><option value="normal">Interés normal (simple)</option><option value="insoluto">Interés insoluto (saldo)</option></select></div>
         <div class="field"><label>¿Cobrar intereses?</label><select name="chargeInterest"><option value="yes">Sí</option><option value="no">No</option></select></div>
@@ -106,11 +127,7 @@ export function renderLoans(container, userId) {
         <div class="field"><label>Días personalizados</label><input name="customDays" type="number" min="1" step="1" value="30" /></div>
         <div class="field"><label>Fecha de inicio</label><input name="startDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" /></div>
         <div class="field"><label>Fecha de vencimiento</label><input name="endDate" type="date" required /></div>
-        <div class="field"><label>Mora porcentual (%)</label><input name="lateRate" type="number" min="0" step="0.01" value="0" /></div>
-        <div class="field"><label>Tipo de mora</label><select name="lateType"><option value="percent">Porcentual</option><option value="fixed">Monto fijo</option></select></div>
-        <div class="field"><label>Monto fijo de mora</label><input name="fixedLateAmount" type="number" min="0" step="0.01" value="0" /></div>
-        <div class="field"><label>¿Cobrar mora?</label><select name="chargeLate"><option value="no">No</option><option value="yes">Sí</option></select></div>
-        <div class="field"><label>Frecuencia de mora</label><select name="lateFrequency"><option value="day">Por día</option><option value="week">Por semana</option><option value="month">Por mes</option></select></div>
+        <div class="field wide"><label>Mora</label><p class="finance-help">Automática: 10% por cada quincena completa de atraso, solo si el préstamo cobra intereses. Sin interés no hay mora.</p></div>
         <div class="field wide"><label>Observaciones</label><textarea name="notes"></textarea></div>
         <div class="wide"><div id="loan-preview" class="table-wrap"></div></div>
         <div class="modal-actions wide"><button id="loan-cancel" class="button button-secondary" type="button">Cancelar</button><button class="button button-primary" type="submit">Guardar préstamo</button></div>
@@ -119,6 +136,7 @@ export function renderLoans(container, userId) {
     const backdrop = document.querySelector(".modal-backdrop");
     const form = document.querySelector("#loan-form");
     const preview = document.querySelector("#loan-preview");
+    bindAllocationFields(form);
 
     function updatePreview() {
       const principal = Number(form.principal.value);
@@ -141,6 +159,12 @@ export function renderLoans(container, userId) {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const principal = Number(form.principal.value);
+      let allocation;
+      try {
+        allocation = readAllocations(form, principal);
+      } catch (error) {
+        return alert(error.message);
+      }
       const schedule = buildSchedule({
         principal, rate: form.rate.value, interestType: form.interestType.value,
         chargeInterest: form.chargeInterest.value === "yes", startDate: form.startDate.value,
@@ -153,12 +177,13 @@ export function renderLoans(container, userId) {
         await createRecord(userId, {
           type: "loan", personName: form.personName.value.trim(), phone: form.phone.value.trim(),
           deliveryDate: form.deliveryDate.value, principal, rate: Number(form.rate.value),
+          disbursementMethod: allocation.method, cashDisbursed: allocation.cashAmount,
+          transferDisbursed: allocation.transferAmount,
           interestType: form.interestType.value, chargeInterest: form.chargeInterest.value === "yes",
           interestFrequency: form.interestFrequency.value, paymentFrequency: form.paymentFrequency.value,
           customDays: Number(form.customDays.value), startDate: form.startDate.value, endDate: form.endDate.value,
-          chargeLate: form.chargeLate.value === "yes", lateRate: Number(form.lateRate.value),
-          lateType: form.lateType.value, fixedLateAmount: Number(form.fixedLateAmount.value),
-          lateFrequency: form.lateFrequency.value, notes: form.notes.value.trim(),
+          chargeLate: form.chargeInterest.value === "yes", lateRate: 10,
+          lateType: "percent", lateFrequency: "15", notes: form.notes.value.trim(),
           schedule, balance: Number(principal.toFixed(2)), interestBalance: Number(interestTotal.toFixed(2)),
           lateBalance: 0, status: "active",
         });
